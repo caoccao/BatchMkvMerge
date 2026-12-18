@@ -131,13 +131,14 @@ pub struct ConfigStreamFormat {
   pub size: ConfigFormatField,
 }
 
-/// Precision + unit for a single formatted numeric field.
-#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+/// Formatting for a single size or bit rate.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(from = "crate::config_migration::StoredNumberFormat")]
 pub struct ConfigFormatField {
-  #[serde(default)]
   pub precision: FormatPrecision,
-  #[serde(default)]
   pub unit: FormatUnit,
+  #[serde(rename = "sizeUnits")]
+  pub size_units: SizeUnits,
 }
 
 /// Number of fractional digits shown.
@@ -147,9 +148,10 @@ pub enum FormatPrecision {
   One,
   #[default]
   Two,
+  Three,
 }
 
-/// Unit ladder: `K*` use 1024-step divisors, `K*i` use 1000-step divisors.
+/// Largest prefix allowed when formatting a size or bit rate.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub enum FormatUnit {
   K,
@@ -157,9 +159,15 @@ pub enum FormatUnit {
   KMG,
   #[default]
   KMGT,
-  KMi,
-  KMiGi,
-  KMiGiTi,
+}
+
+/// Divisor between successive prefixes.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub enum SizeUnits {
+  #[cfg_attr(not(target_os = "macos"), default)]
+  Binary,
+  #[cfg_attr(target_os = "macos", default)]
+  Decimal,
 }
 
 /// How the file list buckets dropped files into group cards.
@@ -1245,9 +1253,9 @@ mod tests {
     "groupMode": "TrackCountAndLanguage",
     "groupByFileName": false,
     "formatting": {
-      "video": { "bitRate": { "precision": "Zero", "unit": "K" }, "size": { "precision": "One", "unit": "KM" } },
-      "audio": { "bitRate": { "precision": "One", "unit": "KMG" }, "size": { "precision": "Zero", "unit": "KMi" } },
-      "subtitle": { "bitRate": { "precision": "Two", "unit": "KMiGi" }, "size": { "precision": "One", "unit": "KMiGiTi" } }
+      "video": { "bitRate": { "precision": "Zero", "unit": "K", "sizeUnits": "Binary" }, "size": { "precision": "One", "unit": "KM", "sizeUnits": "Decimal" } },
+      "audio": { "bitRate": { "precision": "One", "unit": "KMG", "sizeUnits": "Decimal" }, "size": { "precision": "Zero", "unit": "KM", "sizeUnits": "Binary" } },
+      "subtitle": { "bitRate": { "precision": "Three", "unit": "KMG", "sizeUnits": "Binary" }, "size": { "precision": "One", "unit": "KMGT", "sizeUnits": "Decimal" } }
     }
   }"#;
 
@@ -1462,7 +1470,7 @@ mod tests {
       r#"{"theme": "Rose", "displayMode": "Sepia", "language": "ko",
           "window": {"size": {"width": "1200", "height": 700}, "position": {"x": 5, "y": 6}},
           "update": {"checkInterval": "Hourly", "ignoreVersion": "2.0.0"},
-          "formatting": {"audio": {"size": {"precision": "Three", "unit": "KMi"}}},
+          "formatting": {"audio": {"size": {"precision": "Four", "unit": "KMi"}}},
           "groupByFileName": false}"#,
     );
     assert_eq!(config.theme, Theme::Rose);
@@ -1473,7 +1481,8 @@ mod tests {
     assert_eq!(config.update.check_interval, UpdateCheckInterval::Weekly);
     assert_eq!(config.update.ignore_version, "2.0.0");
     assert_eq!(config.formatting.audio.size.precision, FormatPrecision::Two);
-    assert_eq!(config.formatting.audio.size.unit, FormatUnit::KMi);
+    assert_eq!(config.formatting.audio.size.unit, FormatUnit::KM);
+    assert_eq!(config.formatting.audio.size.size_units, SizeUnits::Decimal);
     assert!(!config.group_by_file_name);
   }
 

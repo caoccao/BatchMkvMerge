@@ -25,6 +25,7 @@
 //! their UI thread move the call there themselves.
 
 pub mod config;
+mod config_migration;
 pub mod constants;
 pub mod languages;
 pub mod media_metadata;

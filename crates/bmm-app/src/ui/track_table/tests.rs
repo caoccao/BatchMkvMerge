@@ -21,7 +21,7 @@
 use std::collections::{HashMap, HashSet};
 
 use bmm_core::config::{
-  Config, ConfigFormatField, ConfigFormatting, ConfigStreamFormat, FormatPrecision, FormatUnit, GroupMode,
+  Config, ConfigFormatField, ConfigFormatting, ConfigStreamFormat, FormatPrecision, FormatUnit, GroupMode, SizeUnits,
 };
 use bmm_core::media_metadata::model::MediaMetadata;
 use bmm_core::media_metadata::{ParseOptions, parse};
@@ -259,14 +259,15 @@ fn the_golden_fixtures_render_with_the_ported_cell_texts(cx: &mut TestAppContext
       ]
     })
     .collect();
+  let decimal = cfg!(target_os = "macos");
   let expected: Vec<[&str; 8]> = vec![
     [
       "0:0",
       "🎞️",
       "AVC/H.264/MPEG-4p10",
       "1920x1080 23.976fps",
-      "5.03GB",
-      "7.63Mbps",
+      if decimal { "5.4GB" } else { "5.03GB" },
+      if decimal { "8Mbps" } else { "7.63Mbps" },
       "en",
       "Main Feature",
     ],
@@ -275,8 +276,8 @@ fn the_golden_fixtures_render_with_the_ported_cell_texts(cx: &mut TestAppContext
       "🔊",
       "AC-3",
       "6ch 48kHz",
-      "411.99MB",
-      "625Kbps",
+      if decimal { "432MB" } else { "411.99MB" },
+      if decimal { "640Kbps" } else { "625Kbps" },
       "ja",
       "Japanese 5.1",
     ],
@@ -295,7 +296,16 @@ fn the_golden_fixtures_render_with_the_ported_cell_texts(cx: &mut TestAppContext
     ],
     ["1:0", "💬", "SubRip Text", "Text SRT UTF-8", "", "", "und", ""],
     ["0:0", "📑", "Chapters", "3 entries", "", "", "", ""],
-    ["0:1", "📎", "jpg", "", "2KB", "", "", "cover.jpg"],
+    [
+      "0:1",
+      "📎",
+      "jpg",
+      "",
+      if decimal { "2.05KB" } else { "2KB" },
+      "",
+      "",
+      "cover.jpg",
+    ],
     ["0:2", "📎", "ttf", "", "512B", "", "", "Subtitle Font.TTF"],
   ];
   assert_eq!(summary, expected);
@@ -347,11 +357,13 @@ fn sizes_and_bit_rates_follow_the_formatting_settings() {
     audio: ConfigStreamFormat {
       bit_rate: ConfigFormatField {
         precision: FormatPrecision::One,
-        unit: FormatUnit::KMi,
+        unit: FormatUnit::KM,
+        size_units: SizeUnits::Decimal,
       },
       size: ConfigFormatField {
         precision: FormatPrecision::Zero,
-        unit: FormatUnit::KMiGi,
+        unit: FormatUnit::KMG,
+        size_units: SizeUnits::Decimal,
       },
     },
     subtitle: ConfigStreamFormat::default(),
@@ -359,10 +371,10 @@ fn sizes_and_bit_rates_follow_the_formatting_settings() {
   let audio = row_texts(&rows[1], false, &formatting);
   assert_eq!(
     (audio.id.as_str(), audio.size.as_str(), audio.bit_rate.as_str()),
-    ("1", "432MiB", "640Kibps")
+    ("1", "432MB", "640Kbps")
   );
   let video = row_texts(&rows[0], false, &formatting);
-  assert_eq!(video.size, "5.03GB");
+  assert_eq!(video.size, if cfg!(target_os = "macos") { "5.4GB" } else { "5.03GB" });
 }
 
 #[gpui_kit::test]

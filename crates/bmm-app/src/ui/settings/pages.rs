@@ -20,8 +20,8 @@
 //! and group by file name) and Update (check interval).
 
 use bmm_core::config::{
-  Config, ConfigFormatField, ConfigStreamFormat, DisplayMode, FormatPrecision, FormatUnit, GroupMode, Language, Theme,
-  UpdateCheckInterval,
+  Config, ConfigFormatField, ConfigStreamFormat, DisplayMode, FormatPrecision, FormatUnit, GroupMode, Language,
+  SizeUnits, Theme, UpdateCheckInterval,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -50,20 +50,23 @@ pub const LANGUAGES: [(Language, &str, &str); 9] = [
   (Language::ZhTW, "zh-TW", "繁體中文 (台灣)"),
 ];
 
-pub const PRECISIONS: [(FormatPrecision, &str); 3] = [
+pub const PRECISIONS: [(FormatPrecision, &str); 4] = [
   (FormatPrecision::Zero, "#"),
   (FormatPrecision::One, "#.#"),
   (FormatPrecision::Two, "#.##"),
+  (FormatPrecision::Three, "#.###"),
 ];
 
-pub const UNITS: [(FormatUnit, &str); 7] = [
+pub const UNITS: [(FormatUnit, &str); 4] = [
   (FormatUnit::K, "k"),
   (FormatUnit::KM, "k/M"),
   (FormatUnit::KMG, "k/M/G"),
   (FormatUnit::KMGT, "k/M/G/T"),
-  (FormatUnit::KMi, "k/Mi"),
-  (FormatUnit::KMiGi, "k/Mi/Gi"),
-  (FormatUnit::KMiGiTi, "k/Mi/Gi/Ti"),
+];
+
+const SIZE_UNITS: [(SizeUnits, &str); 2] = [
+  (SizeUnits::Binary, "settings.sizeUnitsBinary"),
+  (SizeUnits::Decimal, "settings.sizeUnitsDecimal"),
 ];
 
 pub const INTERVALS: [(UpdateCheckInterval, &str); 3] = [
@@ -274,7 +277,7 @@ impl FormatTarget {
   }
 }
 
-/// The precision and unit selects of one field, each with its caption.
+/// The precision, prefix and size unit selects of one field, each with its caption.
 fn format_controls(
   store: &Entity<ConfigStore>,
   kind: StreamKind,
@@ -285,8 +288,9 @@ fn format_controls(
   let id = format!("settings-format-{}-{}", kind.name(), target.name());
   let muted = cx.theme().muted_foreground;
   let caption = |key: &str| div().text_xs().text_color(muted).child(tr!(key));
-  let (precision_store, unit_store) = (store.clone(), store.clone());
+  let (precision_store, unit_store, size_units_store) = (store.clone(), store.clone(), store.clone());
   h_flex()
+    .flex_wrap()
     .gap(px(16.0))
     .child(
       v_flex()
@@ -327,6 +331,27 @@ fn format_controls(
         },
       )),
     )
+    .child(
+      v_flex()
+        .gap(px(4.0))
+        .child(caption("settings.sizeUnits"))
+        .child(dropdown(
+          SharedString::from(format!("{id}-size-units")),
+          format!("{} {}", target.title(), tr!("settings.sizeUnits")).into(),
+          SIZE_UNITS
+            .iter()
+            .map(|(units, key)| (wire_name(units), tr!(*key)))
+            .collect(),
+          wire_name(&field.size_units),
+          move |name, cx| {
+            if let Some(units) = from_wire_name(SIZE_UNITS.map(|(units, _)| units), &name) {
+              write(&size_units_store, cx, |config| {
+                target.get_mut(stream_mut(config, kind)).size_units = units
+              });
+            }
+          },
+        )),
+    )
 }
 
 fn format_item(store: &Entity<ConfigStore>, kind: StreamKind, target: FormatTarget) -> SettingItem {
@@ -336,9 +361,7 @@ fn format_item(store: &Entity<ConfigStore>, kind: StreamKind, target: FormatTarg
     SettingField::render(move |_, _, cx| format_controls(&render_store, kind, target, cx)).on_reset(
       move |cx| {
         read(&dirty_store, cx, |config| {
-          let field = target.get(stream(config, kind));
-          let default = ConfigFormatField::default();
-          field.precision != default.precision || field.unit != default.unit
+          target.get(stream(config, kind)) != &ConfigFormatField::default()
         })
       },
       move |_, cx| {

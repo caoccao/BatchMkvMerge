@@ -16,13 +16,10 @@
 */
 
 //! Size, bit-rate, duration and clock-time labels.
-//!
-//! The `K…` unit ladders divide by 1024, the `K…i` ladders by 1000 (the
-//! labels are BetterMediaInfo's, so `Ki` means 1000 here).
 
 use std::time::{Duration, SystemTime};
 
-use bmm_core::config::{ConfigFormatField, ConfigFormatting, FormatPrecision, FormatUnit};
+use bmm_core::config::{ConfigFormatField, ConfigFormatting, FormatPrecision, FormatUnit, SizeUnits};
 use bmm_core::media_track::{MediaTrackCounts, MediaTrackType};
 
 const KIBI: f64 = 1024.0;
@@ -31,16 +28,18 @@ const GIBI: f64 = 1_073_741_824.0;
 const TEBI: f64 = 1_099_511_627_776.0;
 
 /// The divisor and label of each step of a unit ladder, smallest first.
-fn tiers(unit: &FormatUnit) -> &'static [(f64, &'static str)] {
-  match unit {
-    FormatUnit::K => &[(KIBI, "K")],
-    FormatUnit::KM => &[(KIBI, "K"), (MEBI, "M")],
-    FormatUnit::KMG => &[(KIBI, "K"), (MEBI, "M"), (GIBI, "G")],
-    FormatUnit::KMGT => &[(KIBI, "K"), (MEBI, "M"), (GIBI, "G"), (TEBI, "T")],
-    FormatUnit::KMi => &[(1e3, "Ki"), (1e6, "Mi")],
-    FormatUnit::KMiGi => &[(1e3, "Ki"), (1e6, "Mi"), (1e9, "Gi")],
-    FormatUnit::KMiGiTi => &[(1e3, "Ki"), (1e6, "Mi"), (1e9, "Gi"), (1e12, "Ti")],
-  }
+fn tiers(field: &ConfigFormatField) -> &'static [(f64, &'static str)] {
+  let steps = match field.size_units {
+    SizeUnits::Binary => &[(KIBI, "K"), (MEBI, "M"), (GIBI, "G"), (TEBI, "T")],
+    SizeUnits::Decimal => &[(1e3, "K"), (1e6, "M"), (1e9, "G"), (1e12, "T")],
+  };
+  let count = match field.unit {
+    FormatUnit::K => 1,
+    FormatUnit::KM => 2,
+    FormatUnit::KMG => 3,
+    FormatUnit::KMGT => 4,
+  };
+  &steps[..count]
 }
 
 fn decimal_places(precision: &FormatPrecision) -> usize {
@@ -48,6 +47,7 @@ fn decimal_places(precision: &FormatPrecision) -> usize {
     FormatPrecision::Zero => 0,
     FormatPrecision::One => 1,
     FormatPrecision::Two => 2,
+    FormatPrecision::Three => 3,
   }
 }
 
@@ -61,15 +61,15 @@ fn trim_fraction_zeros(value: &str) -> &str {
   value.strip_suffix('.').unwrap_or(value)
 }
 
-/// The largest ladder step the value exceeds, with `field`'s precision; the
+/// The largest ladder step the value reaches, with `field`'s precision; the
 /// plain number below the first step; empty for negative or non-finite values.
 fn format_value(value: f64, field: &ConfigFormatField, suffix: &str) -> String {
   if !value.is_finite() || value < 0.0 {
     return String::new();
   }
   let decimals = decimal_places(&field.precision);
-  for (divisor, label) in tiers(&field.unit).iter().rev() {
-    if value > *divisor {
+  for (divisor, label) in tiers(field).iter().rev() {
+    if value >= *divisor {
       return format!(
         "{}{label}{suffix}",
         trim_fraction_zeros(&format!("{:.*}", decimals, value / divisor))
@@ -101,10 +101,9 @@ pub fn format_track_size(bytes: f64, track_type: MediaTrackType, formatting: Opt
   format_value(bytes, &field_for(formatting, track_type, false), "B")
 }
 
-/// A whole file's byte count: two decimals on the K/M/G/T ladder, e.g.
-/// `1.2GB`.
-pub fn format_file_size(bytes: f64) -> String {
-  format_value(bytes, &ConfigFormatField::default(), "B")
+/// A whole file uses the video size settings, as in BetterMediaInfo.
+pub fn format_file_size(bytes: f64, formatting: &ConfigFormatting) -> String {
+  format_value(bytes, &formatting.video.size, "B")
 }
 
 /// A track's bit rate with the configured precision and unit, e.g. `640Kbps`.
@@ -222,7 +221,11 @@ mod tests {
   use bmm_core::config::ConfigStreamFormat;
 
   fn field(precision: FormatPrecision, unit: FormatUnit) -> ConfigFormatField {
-    ConfigFormatField { precision, unit }
+    ConfigFormatField {
+      precision,
+      unit,
+      size_units: SizeUnits::Binary,
+    }
   }
 
   #[test]
@@ -256,11 +259,16 @@ mod tests {
   }
 
   #[test]
-  fn formats_file_sizes_on_the_default_ladder() {
+  fn formats_file_sizes_using_video_size_settings() {
+    let mut formatting = ConfigFormatting::default();
+    formatting.video.size.size_units = SizeUnits::Decimal;
+    assert_eq!(format_file_size(1000.0, &formatting), "1KB");
+    formatting.video.size.size_units = SizeUnits::Binary;
+    let format_file_size = |value| format_file_size(value, &formatting);
     assert_eq!(format_file_size(0.0), "0B");
     assert_eq!(format_file_size(512.0), "512B");
-    // Only values above a divisor use its step.
-    assert_eq!(format_file_size(1024.0), "1024B");
+    assert_eq!(format_file_size(1023.0), "1023B");
+    assert_eq!(format_file_size(1024.0), "1KB");
     assert_eq!(format_file_size(1025.0), "1KB");
     assert_eq!(format_file_size(1536.0), "1.5KB");
     assert_eq!(format_file_size(1.25 * GIBI), "1.25GB");
@@ -284,15 +292,30 @@ mod tests {
       (FormatPrecision::Two, FormatUnit::K, MEBI, "1024KB"),
       (FormatPrecision::Two, FormatUnit::KM, 5.0 * GIBI, "5120MB"),
       (FormatPrecision::Two, FormatUnit::KMG, 2.0 * TEBI, "2048GB"),
-      (FormatPrecision::Two, FormatUnit::KMi, 1500.0, "1.5KiB"),
-      (FormatPrecision::Two, FormatUnit::KMi, 1e6, "1000KiB"),
-      (FormatPrecision::Two, FormatUnit::KMi, 2.5e9, "2500MiB"),
-      (FormatPrecision::Two, FormatUnit::KMiGi, 2.5e9, "2.5GiB"),
-      (FormatPrecision::One, FormatUnit::KMiGiTi, 4.75e12, "4.8TiB"),
-      (FormatPrecision::Two, FormatUnit::KMiGiTi, 999.0, "999B"),
+      (FormatPrecision::Three, FormatUnit::KMGT, 1152.0, "1.125KB"),
     ];
     for (precision, unit, value, expected) in cases {
       assert_eq!(format_value(value, &field(precision, unit), "B"), expected, "{value}");
+    }
+  }
+
+  #[test]
+  fn decimal_units_use_powers_of_one_thousand() {
+    let cases = [
+      (FormatUnit::KM, 999.0, "999B"),
+      (FormatUnit::K, 1234.0, "1.234KB"),
+      (FormatUnit::KM, 1e6, "1MB"),
+      (FormatUnit::KM, 2.5e9, "2500MB"),
+      (FormatUnit::KMG, 2.5e9, "2.5GB"),
+      (FormatUnit::KMGT, 4.75e12, "4.75TB"),
+    ];
+    for (unit, value, expected) in cases {
+      let field = ConfigFormatField {
+        precision: FormatPrecision::Three,
+        unit,
+        size_units: SizeUnits::Decimal,
+      };
+      assert_eq!(format_value(value, &field, "B"), expected, "{value}");
     }
   }
 
@@ -301,7 +324,10 @@ mod tests {
     let formatting = ConfigFormatting {
       video: ConfigStreamFormat::default(),
       audio: ConfigStreamFormat {
-        bit_rate: field(FormatPrecision::Zero, FormatUnit::KMi),
+        bit_rate: ConfigFormatField {
+          size_units: SizeUnits::Decimal,
+          ..field(FormatPrecision::Zero, FormatUnit::KM)
+        },
         size: field(FormatPrecision::One, FormatUnit::KM),
       },
       subtitle: ConfigStreamFormat {
@@ -312,7 +338,7 @@ mod tests {
     let formatting = Some(&formatting);
     assert_eq!(
       format_track_bit_rate(640_000.0, MediaTrackType::Audio, formatting),
-      "640Kibps"
+      "640Kbps"
     );
     assert_eq!(
       format_track_size(1.5 * GIBI, MediaTrackType::Audio, formatting),
@@ -322,14 +348,19 @@ mod tests {
     assert_eq!(format_track_size(2_560.0, MediaTrackType::Subtitles, formatting), "2KB");
     assert_eq!(
       format_track_bit_rate(640_000.0, MediaTrackType::Video, formatting),
-      "625Kbps"
+      if cfg!(target_os = "macos") {
+        "640Kbps"
+      } else {
+        "625Kbps"
+      }
     );
     // Chapters, attachments and no formatting use the default field.
+    let default_size = if cfg!(target_os = "macos") { "1.61GB" } else { "1.5GB" };
     assert_eq!(
       format_track_size(1.5 * GIBI, MediaTrackType::Attachment, formatting),
-      "1.5GB"
+      default_size
     );
-    assert_eq!(format_track_size(1.5 * GIBI, MediaTrackType::Audio, None), "1.5GB");
+    assert_eq!(format_track_size(1.5 * GIBI, MediaTrackType::Audio, None), default_size);
     assert_eq!(format_track_bit_rate(800.0, MediaTrackType::Audio, None), "800bps");
   }
 

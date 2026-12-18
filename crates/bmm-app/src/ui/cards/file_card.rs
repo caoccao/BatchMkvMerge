@@ -77,6 +77,7 @@ impl FileCard {
   ) -> Self {
     let path = selectable_path::state(members[0].clone(), window, cx);
     let subscriptions = vec![
+      cx.observe(&stores.config, |_, _, cx| cx.notify()),
       // Structural changes: parsed files, BetterMediaInfo found.
       cx.observe(&stores.files, |_, _, cx| cx.notify()),
       cx.subscribe(&stores.files, |this, _, event: &FileEvent, cx| {
@@ -334,7 +335,8 @@ impl Render for FileCard {
       .any(|file| files.selected_ids(file).is_some_and(|ids| !ids.is_empty()));
     let counts = media_track_counts(self.members.iter().filter_map(|file| files.tracks(file)).flatten());
     let metadata = files.metadata(&root);
-    let size = metadata.map(|metadata| format_file_size(metadata.file_size as f64));
+    let formatting = &self.stores.config.read(cx).config().formatting;
+    let size = metadata.map(|metadata| format_file_size(metadata.file_size as f64, formatting));
     let encoded = format_encoded_date(metadata.and_then(|metadata| metadata.container.properties.date_utc.as_deref()));
     let title = metadata.and_then(|metadata| metadata.container.properties.title.clone());
     let output = files.output_path(&root).map(str::to_string);

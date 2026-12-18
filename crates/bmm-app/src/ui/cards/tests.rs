@@ -325,13 +325,32 @@ fn a_file_card_shows_its_path_summary_and_actions(cx: &mut TestAppContext) {
     .read_with(cx, |files, _| files.metadata(&movie).cloned().unwrap());
   let shown = texts(&shell, cx, 0);
   assert!(shown.contains(&movie), "{shown:?}");
-  let size = crate::domain::format::format_file_size(metadata.file_size as f64);
+  let size = crate::domain::format::format_file_size(metadata.file_size as f64, &Default::default());
   let summary = shown.iter().find(|text| text.contains("🎞️")).expect("a summary");
   assert!(summary.starts_with("1 🎞️ 2 🔊 2 💬 1 📑 2 📎 "), "{summary}");
   assert!(summary.contains(&format!("Size: {size}")), "{summary}");
   if let Some(title) = &metadata.container.properties.title {
     assert!(summary.contains(&format!("Title: {title}")), "{summary}");
   }
+  // A formatting change refreshes an existing file card.
+  shell.stores.config.update(cx, |store, cx| {
+    store.update(cx, |config| {
+      config.formatting.video.size.size_units = bmm_core::config::SizeUnits::Decimal;
+      config.formatting.video.size.precision = bmm_core::config::FormatPrecision::Three;
+    })
+  });
+  let decimal_size = crate::domain::format::format_file_size(
+    metadata.file_size as f64,
+    &shell
+      .stores
+      .config
+      .read_with(cx, |store, _| store.config().formatting.clone()),
+  );
+  assert!(
+    texts(&shell, cx, 0)
+      .iter()
+      .any(|text| text.contains(&format!("Size: {decimal_size}")))
+  );
   // The profile selected tracks: Copy and Merge are available; no badge,
   // no BetterMediaInfo, no progress.
   for id in ["card-output", "card-copy", "card-merge", "card-delete"] {

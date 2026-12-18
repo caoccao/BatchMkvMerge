@@ -380,9 +380,9 @@ fn appearance_formatting_group_and_update_controls_write_their_fields(cx: &mut T
     "video bit rate precision",
     |shell, cx| {
       click_id(shell, cx, "settings-format-video-bit-rate-precision");
-      click_menu_item(shell, cx, "#");
+      click_menu_item(shell, cx, "#.###");
     },
-    &[("/formatting/video/bitRate/precision", json!("Zero"))],
+    &[("/formatting/video/bitRate/precision", json!("Three"))],
   );
   assert_writes(
     &shell,
@@ -390,9 +390,9 @@ fn appearance_formatting_group_and_update_controls_write_their_fields(cx: &mut T
     "subtitle size unit",
     |shell, cx| {
       click_id(shell, cx, "settings-format-subtitles-size-unit");
-      click_menu_item(shell, cx, "k/Mi");
+      click_menu_item(shell, cx, "k/M");
     },
-    &[("/formatting/subtitle/size/unit", json!("KMi"))],
+    &[("/formatting/subtitle/size/unit", json!("KM"))],
   );
   page(&shell, cx, "Group");
   shell.window(cx, |window, _| {
@@ -455,11 +455,62 @@ fn appearance_formatting_group_and_update_controls_write_their_fields(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn size_units_fit_beside_the_unit_in_every_language(cx: &mut TestAppContext) {
+  let (shell, _) = open(cx);
+  page(&shell, cx, "Formatting");
+  for (language, locale, _) in pages::LANGUAGES {
+    shell
+      .stores
+      .config
+      .update(cx, |store, cx| store.update(cx, |config| config.language = language));
+    draw(&shell, cx);
+    shell.window(cx, |window, _| {
+      let settings = window.find("settings").bounds();
+      for kind in StreamKind::ALL {
+        for target in ["bit-rate", "size"] {
+          let id = format!("settings-format-{}-{target}", kind.name());
+          let unit = window.find(SharedString::from(format!("{id}-unit"))).bounds();
+          let units = window.find(SharedString::from(format!("{id}-size-units"))).bounds();
+          assert_eq!(unit.top(), units.top(), "{locale} {id}");
+          assert!(
+            unit.right() < units.left() && units.right() <= settings.right(),
+            "{locale} {id}"
+          );
+        }
+      }
+    });
+  }
+  crate::i18n::set_language(Language::EnUS);
+}
+
+#[gpui_kit::test]
 fn reset_all_puts_a_page_back_to_its_defaults(cx: &mut TestAppContext) {
   let (shell, _) = open(cx);
   page(&shell, cx, "Formatting");
   // Nothing differs yet: no Reset All.
   assert!(shell.window(cx, |window, _| window.within("settings").try_find("reset").is_none()));
+  let (label, selected, default) = if cfg!(target_os = "macos") {
+    ("Binary (1 KB = 1024 bytes)", "Binary", "Decimal")
+  } else {
+    ("Decimal (1 KB = 1000 bytes)", "Decimal", "Binary")
+  };
+  assert_writes(
+    &shell,
+    cx,
+    "audio size units",
+    |shell, cx| {
+      click_id(shell, cx, "settings-format-audio-size-size-units");
+      click_menu_item(shell, cx, label);
+    },
+    &[("/formatting/audio/size/sizeUnits", json!(selected))],
+  );
+  assert_writes(
+    &shell,
+    cx,
+    "reset size units",
+    |shell, cx| click_id(shell, cx, "reset"),
+    &[("/formatting/audio/size/sizeUnits", json!(default))],
+  );
   click_id(&shell, cx, "settings-format-audio-size-precision");
   click_menu_item(&shell, cx, "#.#");
   click_id(&shell, cx, "settings-format-video-bit-rate-unit");
