@@ -26,7 +26,7 @@ cargo check --release --workspace                      # fast Rust type-check wi
 cargo test --release --workspace                       # run the whole test suite
 cargo llvm-cov --release -p bmm-core --summary-only --fail-under-lines 90   # the CI coverage gate
 cargo build --profile dist -p BatchMkvMerge            # installer build: release + thin LTO
-cargo packager --profile dist -p BatchMkvMerge -f app,dmg   # or nsis,wix / deb,appimage (cargo-packager 0.11.8)
+cargo packager --profile dist -p BatchMkvMerge -f app,dmg   # or nsis,wix / deb,appimage (see docs/development.md for the Linux pin)
 cargo generate-rpm --profile dist -p crates/bmm-app    # .rpm on Linux (cargo-generate-rpm 0.21.1)
 ```
 
