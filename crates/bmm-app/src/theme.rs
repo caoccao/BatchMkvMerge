@@ -129,6 +129,23 @@ pub(crate) fn selection_highlight(theme: &Theme) -> Hsla {
   color.opacity(theme.selection.a)
 }
 
+pub(crate) struct AutocompleteColors {
+  pub matched: Hsla,
+  pub hover: Hsla,
+  pub outline: Hsla,
+}
+
+/// Use the table's selection tint for matches and reserve the solid accent
+/// for the keyboard outline. Both fills keep the normal popover text color.
+pub(crate) fn autocomplete_colors(theme: &Theme) -> AutocompleteColors {
+  let matched = selection_highlight(theme);
+  AutocompleteColors {
+    matched,
+    hover: matched.opacity(0.4),
+    outline: theme.primary.blend(theme.popover_foreground.opacity(0.4)),
+  }
+}
+
 /// Applies the configured theme and mode; `appearance` is the system's (the
 /// window's once one exists). Refreshes every window.
 pub fn apply(config: &Config, appearance: WindowAppearance, cx: &mut App) {
@@ -357,6 +374,39 @@ mod tests {
           assert_eq!(cx.theme().primary, primary, "{name}");
           assert_eq!(cx.theme().ring, primary, "{name}");
           assert_eq!(cx.theme().font_size, px(14.0), "{name}");
+        }
+      }
+    });
+  }
+
+  #[gpui_kit::test]
+  fn autocomplete_options_have_contrast_in_every_theme(cx: &mut TestAppContext) {
+    let contrast = |a: Hsla, b: Hsla| {
+      let light = |color: Hsla| {
+        let rgb = color.to_rgb();
+        luminance([rgb.r, rgb.g, rgb.b].map(|channel| f64::from(channel) * 255.0))
+      };
+      let (a, b) = (light(a), light(b));
+      (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    };
+    cx.update(|cx| {
+      gpui_kit::init(cx);
+      install(cx);
+      for spec in &THEMES {
+        for mode in [DisplayMode::Light, DisplayMode::Dark] {
+          apply(&config(spec.theme, mode), WindowAppearance::Light, cx);
+          let theme = cx.theme();
+          let name = theme.theme_name();
+          let colors = autocomplete_colors(theme);
+          let matched = theme.popover.blend(colors.matched);
+          let hover = theme.popover.blend(colors.hover);
+          assert!(contrast(matched, theme.popover_foreground) >= 4.5, "{name} match");
+          assert!(contrast(hover, theme.popover_foreground) >= 4.5, "{name} hover");
+          assert!(contrast(colors.outline, hover) >= 3.0, "{name} keyboard outline");
+          assert!(
+            contrast(matched, theme.popover) > contrast(hover, theme.popover),
+            "{name}"
+          );
         }
       }
     });

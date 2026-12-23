@@ -458,7 +458,7 @@ impl AutocompleteCell {
 
   fn render_options(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
     let theme = cx.theme();
-    let (border, selected, hover) = (theme.border, theme.list_active, theme.list_hover);
+    let colors = crate::theme::autocomplete_colors(theme);
     range
       .map(|index| {
         let divider = self.preferred_count > 0 && index == self.preferred_count;
@@ -476,10 +476,19 @@ impl AutocompleteCell {
           .whitespace_nowrap()
           .overflow_hidden()
           .text_ellipsis()
-          .when(divider, |row| row.border_t_1().border_color(border))
-          .when(keyboard && !matched, |row| row.bg(hover))
-          .when(matched, |row| row.bg(selected))
-          .hover(move |style| style.bg(if matched { selected } else { hover }))
+          .when(divider, |row| row.border_t_1().border_color(theme.border))
+          .when(matched, |row| row.bg(colors.matched))
+          // Keep the keyboard choice distinct from both the text match and hover.
+          .when(keyboard && !matched, |row| {
+            row
+              .bg(colors.hover)
+              .border_2()
+              .border_color(colors.outline)
+              .px(px(OPTION_PADDING_X - 2.0))
+          })
+          .when(!matched && !keyboard, |row| {
+            row.hover(move |style| style.bg(colors.hover))
+          })
           .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, window, cx| {

@@ -761,6 +761,36 @@ fn the_language_cell_settles_or_reverts_when_it_loses_the_focus(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn language_options_distinguish_the_match_keyboard_choice_and_hover(cx: &mut TestAppContext) {
+  let (shell, _movie, _dir) = movie_shell(cx, "table-language-contrast");
+  shell.click(cx, "language-0:audio:1-input");
+  shell.window(cx, |window, cx| window.input("Spa", cx));
+  cx.run_until_parked();
+  // Spanish matches the text. Down moves to English, then hover Chinese.
+  shell.press(cx, "down");
+  shell.window(cx, |window, cx| {
+    window.hover(("option", 1usize), cx);
+    window.render_frame(cx);
+    let colors = crate::theme::autocomplete_colors(cx.theme());
+    let quads = window.painted_quads();
+    let bounds = |index: usize| window.find(("option", index)).bounds().scale(window.scale_factor());
+    let filled = |index, color| {
+      let row = bounds(index);
+      quads
+        .iter()
+        .any(|quad| quad.bounds == row && quad.background.as_solid() == Some(color))
+    };
+    assert!(filled(2, crate::theme::selection_highlight(cx.theme())));
+    assert!(filled(1, colors.hover));
+    // GPUI paints the outline separately from the row's background.
+    let keyboard = bounds(0);
+    assert!(quads.iter().any(|quad| {
+      quad.bounds == keyboard && quad.border_color == colors.outline && quad.border_widths.left.0 > 0.0
+    }));
+  });
+}
+
+#[gpui_kit::test]
 fn the_language_cell_lists_preferred_languages_and_normalises_on_enter(cx: &mut TestAppContext) {
   let (shell, movie, _dir) = movie_shell(cx, "table-language");
   let input = "language-0:audio:1-input";
