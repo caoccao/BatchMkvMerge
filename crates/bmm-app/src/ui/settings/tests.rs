@@ -1094,7 +1094,7 @@ fn tool_paths_are_detected_after_typing_stored_on_blur_and_found_elsewhere(cx: &
 }
 
 #[gpui_kit::test]
-fn word_keys_stop_at_every_dot_of_a_tool_path(cx: &mut TestAppContext) {
+fn word_keys_stop_on_both_sides_of_the_dot_in_a_tool_path(cx: &mut TestAppContext) {
   let (shell, view) = open(cx);
   page(&shell, cx, "Integration");
   let input = view.read_with(cx, |view, cx| view.tool_row(Tool::MkvToolNix).read(cx).input().clone());
@@ -1104,12 +1104,10 @@ fn word_keys_stop_at_every_dot_of_a_tool_path(cx: &mut TestAppContext) {
   } else {
     "ctrl-left"
   };
-  let mut stops = Vec::new();
-  for _ in 0..2 {
+  for stop in [25, 24, 14] {
     shell.press(cx, word_left);
-    stops.push(input.read_with(cx, |input, _| input.cursor()));
+    assert_eq!(input.read_with(cx, |input, _| input.cursor()), stop);
   }
-  assert_eq!(stops, [25, 14]);
 }
 
 #[gpui_kit::test]

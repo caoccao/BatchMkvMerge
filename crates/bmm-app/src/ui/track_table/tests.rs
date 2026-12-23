@@ -849,7 +849,7 @@ fn a_language_tag_stays_and_names_follow_the_language(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn word_keys_stop_inside_numbers_in_a_cell(cx: &mut TestAppContext) {
+fn word_keys_use_default_word_boundaries_in_a_cell(cx: &mut TestAppContext) {
   use gpui_kit::component::WindowExt;
   use gpui_kit::component::input::{AnyInputState, InputState};
 
@@ -871,13 +871,13 @@ fn word_keys_stop_inside_numbers_in_a_cell(cx: &mut TestAppContext) {
   input.update(cx, |state, cx| state.set_selected_range(12..12, cx));
   let word = if cfg!(target_os = "macos") { "alt" } else { "ctrl" };
   shell.press(cx, &format!("{word}-left"));
-  assert_eq!(input.read_with(cx, |state, _| state.cursor()), 11);
+  assert_eq!(input.read_with(cx, |state, _| state.cursor()), 9);
   // A word deletion is an edit of the row like any other.
   input.update(cx, |state, cx| state.set_selected_range(12..12, cx));
   shell.press(cx, &format!("{word}-backspace"));
   assert_eq!(
     track(&shell, cx, &movie, "audio:1", |track| track.track_name.clone()),
-    "Japanese 5."
+    "Japanese "
   );
 }
 
