@@ -320,7 +320,7 @@ Both paths live under `config.externalTools` (`mkvToolNixPath`, `betterMediaInfo
 
 ## Project conventions
 
-- **Copyright headers** use `2026` only (e.g. `Copyright (c) 2026. caoccao.com Sam Cao`, `© Copyright 2026`). Don't reintroduce ranges like `2024-2026` — this project started in 2026; the range is a template-copy artifact from other caoccao projects.
+- **Copyright notices** in existing files keep their original start year and end in 2027 (e.g. `Copyright (c) 2026-2027. caoccao.com Sam Cao`, `© Copyright 2026-2027`).
 - Queue status labels are the `QueueItemStatus` variants (`Waiting`, `Merging`, …); their i18n keys are lowercase (`queue.status.waiting`, …, `QueueItemStatus::label_key`).
 - Merge All enqueues the cards' units in on-screen order (`actions::merge_all`), so the per-drive queue order matches the file list.
 - All `if-else` must have braces.
