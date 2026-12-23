@@ -665,6 +665,58 @@ fn a_group_cards_table_edits_every_unit(cx: &mut TestAppContext) {
   }
 }
 
+#[gpui_kit::test]
+fn clicking_empty_list_space_finishes_the_edit_and_returns_keys_to_the_table(cx: &mut TestAppContext) {
+  let (shell, movie, _dir) = movie_shell(cx, "table-click-away");
+  let table = table(&shell, cx, &movie);
+  let cell = table.read_with(cx, |table, _| table.cell(CellKind::Language, "0:audio:1").unwrap());
+  let input = "language-0:audio:1-input";
+  shell.click(cx, input);
+  shell.window(cx, |window, cx| window.input("pt-br", cx));
+  cx.run_until_parked();
+  // Another click inside the editor must not finish the edit.
+  shell.click(cx, input);
+  shell.window(cx, |window, cx| {
+    assert!(cell.read(cx).is_focused(window, cx));
+    assert!(cell.read(cx).is_open());
+    assert_eq!(cell.read(cx).value(cx).as_ref(), "pt-br");
+    let list = window.find("file-list").bounds();
+    let y = list.bottom() - px(10.0);
+    assert!(y > window.find(("file-entry", 0usize)).bounds().bottom());
+    window.click_at("file-list", point(px(10.0), y - list.top()), cx);
+  });
+  cx.run_until_parked();
+  shell.window(cx, |window, cx| {
+    assert!(!cell.read(cx).is_focused(window, cx));
+    assert!(!cell.read(cx).is_open());
+  });
+  assert_eq!(
+    track(&shell, cx, &movie, "audio:1", |track| track.language.clone()),
+    "pt-BR"
+  );
+  shell.press(cx, "down");
+  table.read_with(cx, |table, _| assert_eq!(table.cursor(), Some("0:video:0")));
+}
+
+#[gpui_kit::test]
+fn clicking_a_flag_button_leaves_the_name_field_without_selecting_the_row(cx: &mut TestAppContext) {
+  let (shell, movie, _dir) = movie_shell(cx, "table-click-flag");
+  let table = table(&shell, cx, &movie);
+  let cell = table.read_with(cx, |table, _| table.cell(CellKind::TrackName, "0:audio:1").unwrap());
+  shell.click(cx, "name-0:audio:1-input");
+  shell.window(cx, |window, cx| {
+    assert!(cell.read(cx).is_focused(window, cx));
+    window.click(("track-forced", 0usize), cx);
+  });
+  cx.run_until_parked();
+  shell.window(cx, |window, cx| assert!(!cell.read(cx).is_focused(window, cx)));
+  assert!(table.read_with(cx, |table, _| table.selected_rows().is_empty()));
+  assert_eq!(
+    track(&shell, cx, &movie, "video:0", |track| track.forced),
+    bmm_core::media_metadata::model::track_properties_common::TrackFlag::True
+  );
+}
+
 /// Leaving a language cell settles what was typed: a tag in the usual case,
 /// and text mkvmerge would reject goes back to the value before the edit.
 #[gpui_kit::test]
@@ -773,6 +825,7 @@ fn the_language_cell_lists_preferred_languages_and_normalises_on_enter(cx: &mut 
     track(&shell, cx, &movie, "audio:1", |track| track.language.clone()),
     "zh"
   );
+  shell.window(cx, |window, cx| assert!(cell.read(cx).is_focused(window, cx)));
 }
 
 #[gpui_kit::test]

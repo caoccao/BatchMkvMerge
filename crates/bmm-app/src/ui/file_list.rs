@@ -354,6 +354,13 @@ impl Render for FileListView {
       .test_support()
       .relative()
       .size_full()
+      // Clear focus before a child can consume the press. The clicked control
+      // can take focus in the same event, before GPUI delivers focus changes.
+      .capture_any_mouse_down(|event, window, cx| {
+        if event.button == MouseButton::Left && window.focused(cx).is_some() {
+          window.blur(cx);
+        }
+      })
       .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_2().border_dashed().border_color(primary));
 
     let files = self.stores.files.read(cx);

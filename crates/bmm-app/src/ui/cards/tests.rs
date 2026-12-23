@@ -270,6 +270,10 @@ fn the_file_card_path_can_be_selected_and_copied_without_editing(cx: &mut TestAp
   shell.window(cx, |window, cx| window.input("edited", cx));
   shell.press(cx, "backspace");
   assert_eq!(path.read_with(cx, |path, _| path.value()).as_ref(), movie);
+  shell.click(cx, "card-summary");
+  shell.window(cx, |window, cx| {
+    assert!(!path.read(cx).focus_handle(cx).is_focused(window))
+  });
 }
 
 /// Draws a frame without a refresh, as the app does: cached views that
