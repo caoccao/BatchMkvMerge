@@ -1,0 +1,3 @@
+[build]
+# GPUI needs an optimized build for interactive use. Packaging selects dist explicitly.
+profile = "release"

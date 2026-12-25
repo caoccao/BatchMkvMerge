@@ -252,11 +252,10 @@ fn parse_tref(
   atom::walk_children(src, parent, "mp4::tref", deadline, |src, child| {
     if &child.kind.0 == b"chap" {
       let payload = atom::read_payload(src, child, 4096)?;
-      for chunk in payload.chunks_exact(4) {
-        builder
-          .chapter_track_ids
-          .push(u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
-      }
+      let (ids, _) = payload.as_chunks::<4>();
+      builder
+        .chapter_track_ids
+        .extend(ids.iter().copied().map(u32::from_be_bytes));
       Ok(ChildAction::Consumed)
     } else {
       Ok(ChildAction::Skip)
@@ -268,6 +267,8 @@ fn parse_tref(
 mod tests {
   use super::*;
   use crate::media_metadata::deadline::Deadline;
+  use crate::media_metadata::model::track_properties_audio::AudioCodecConfig;
+  use crate::media_metadata::model::track_properties_video::VideoCodecConfig;
   use crate::media_metadata::mp4::atom::encode_box;
   use crate::media_metadata::mp4::moov::tkhd::build_tkhd_payload_v0;
   use std::io::Cursor;
@@ -303,7 +304,8 @@ mod tests {
   fn tref_chap_collects_chapter_track_ids() {
     // PARSER-212: a `tref/chap` reference records the chapter track id.
     let tkhd = encode_box(b"tkhd", &build_tkhd_payload_v0(1, 1920, 1080));
-    let chap = encode_box(b"chap", &7u32.to_be_bytes());
+    // An incomplete ID at the end is ignored.
+    let chap = encode_box(b"chap", &[0, 0, 0, 7, 0, 0, 1, 2, 0xff]);
     let tref = encode_box(b"tref", &chap);
     let mut trak_payload = tkhd;
     trak_payload.extend(tref);
@@ -312,7 +314,7 @@ mod tests {
     let parent = atom::read_box_header(&mut s).unwrap();
     let b = parse(&mut s, &parent, &dl()).unwrap();
     assert_eq!(b.track_id, Some(1));
-    assert_eq!(b.chapter_track_ids, vec![7]);
+    assert_eq!(b.chapter_track_ids, vec![7, 258]);
   }
 
   #[test]
@@ -359,19 +361,25 @@ mod tests {
 
   #[test]
   fn display_dimensions_none_when_either_zero() {
-    let mut b = TrackBuilder::default();
-    b.display_width_fixed = Some(0);
-    b.display_height_fixed = Some(1080u32 << 16);
-    assert!(b.display_dimensions().is_none());
+    for (width, height) in [(0, 1080), (1920, 0)] {
+      let b = TrackBuilder {
+        display_width_fixed: Some(width << 16),
+        display_height_fixed: Some(height << 16),
+        ..Default::default()
+      };
+      assert!(b.display_dimensions().is_none());
+    }
   }
 
   #[test]
   fn merge_codec_config_bridges_video_config() {
-    let mut b = TrackBuilder::default();
-    b.video_codec_config = Some(crate::media_metadata::model::track_properties_video::VideoCodecConfig {
-      profile_idc: Some(100),
+    let mut b = TrackBuilder {
+      video_codec_config: Some(VideoCodecConfig {
+        profile_idc: Some(100),
+        ..Default::default()
+      }),
       ..Default::default()
-    });
+    };
     b.merge_codec_config();
     let v = b.video.unwrap();
     assert_eq!(v.codec_config.unwrap().profile_idc, Some(100));
@@ -379,11 +387,13 @@ mod tests {
 
   #[test]
   fn merge_codec_config_bridges_audio_config() {
-    let mut b = TrackBuilder::default();
-    b.audio_codec_config = Some(crate::media_metadata::model::track_properties_audio::AudioCodecConfig {
-      aac_object_type: Some(2),
+    let mut b = TrackBuilder {
+      audio_codec_config: Some(AudioCodecConfig {
+        aac_object_type: Some(2),
+        ..Default::default()
+      }),
       ..Default::default()
-    });
+    };
     b.merge_codec_config();
     let a = b.audio.unwrap();
     assert_eq!(a.codec_config.unwrap().aac_object_type, Some(2));

@@ -308,8 +308,7 @@ pub fn parse_strl(
   deadline: &Deadline,
 ) -> Result<StreamBuilder, ParseError> {
   let mut builder = StreamBuilder::default();
-  let mut deferred_strf_offset: Option<u64> = None;
-  let mut deferred_strf_size: Option<u32> = None;
+  let mut deferred_strf = None;
 
   riff::walk_list_children(src, parent, "avi::strl", deadline, |src, child| match &child.kind {
     b"strh" => {
@@ -319,19 +318,20 @@ pub fn parse_strl(
     b"strf" => {
       // Defer until we have the header (strh comes first by convention,
       // so this is just defensive).
-      if let Some(h) = builder.header.clone() {
-        builder.format = Some(parse_strf(src, child, &h, deadline.max_element_size())?);
+      if let Some(header) = &builder.header {
+        builder.format = Some(parse_strf(src, child, header, deadline.max_element_size())?);
         Ok(ChildAction::Consumed)
       } else {
-        deferred_strf_offset = Some(child.payload_start());
-        deferred_strf_size = Some(child.size);
+        deferred_strf = Some(*child);
         Ok(ChildAction::Skip)
       }
     }
     b"strn" => {
       let bytes = riff::read_payload(src, child, 4 * 1024)?;
-      let trimmed: Vec<u8> = bytes.into_iter().take_while(|b| *b != 0).collect();
-      builder.name = Some(String::from_utf8_lossy(&trimmed).into_owned());
+      let name = bytes
+        .split_once(|&byte| byte == 0)
+        .map_or(bytes.as_slice(), |(name, _)| name);
+      builder.name = Some(String::from_utf8_lossy(name).into_owned());
       Ok(ChildAction::Consumed)
     }
     b"strd" => {
@@ -351,16 +351,12 @@ pub fn parse_strl(
   })?;
 
   // Late strf rescue: if strh appeared after strf we re-read.
-  if builder.format.is_none() {
-    if let (Some(off), Some(size), Some(h)) = (deferred_strf_offset, deferred_strf_size, builder.header.clone()) {
-      src.seek_to(off)?;
-      let synthetic = ChunkHeader {
-        start: off - 8,
-        kind: *b"strf",
-        size,
-      };
-      builder.format = Some(parse_strf(src, &synthetic, &h, deadline.max_element_size())?);
-    }
+  if builder.format.is_none()
+    && let Some(child) = deferred_strf
+    && let Some(header) = &builder.header
+  {
+    src.seek_to(child.payload_start())?;
+    builder.format = Some(parse_strf(src, &child, header, deadline.max_element_size())?);
   }
   Ok(builder)
 }
@@ -573,12 +569,11 @@ mod tests {
 
   #[test]
   fn strl_extracts_strn_name() {
-    let strh = encode_chunk(b"strh", &build_strh_payload(b"vids", b"H264", 1, 30, 0, 0));
-    let strn = encode_chunk(b"strn", b"Track Name\0");
-    let mut payload = strh;
-    payload.extend(strn);
-    let b = parse_strl_payload(payload);
-    assert_eq!(b.name.as_deref(), Some("Track Name"));
+    for bytes in [b"Track Name".as_slice(), b"Track Name\0", b"Track Name\0ignored"] {
+      let mut payload = encode_chunk(b"strh", &build_strh_payload(b"vids", b"H264", 1, 30, 0, 0));
+      payload.extend(encode_chunk(b"strn", bytes));
+      assert_eq!(parse_strl_payload(payload).name.as_deref(), Some("Track Name"));
+    }
   }
 
   #[test]

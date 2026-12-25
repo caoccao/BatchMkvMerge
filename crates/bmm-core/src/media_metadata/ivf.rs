@@ -191,11 +191,11 @@ impl Reader for IvfReader {
       None
     };
 
-    let mut common = CommonTrackProperties::default();
-    common.number = Some(1);
-    if dovi_config.is_some() {
-      common.max_block_addition_id = Some(4);
-    }
+    let common = CommonTrackProperties {
+      number: Some(1),
+      max_block_addition_id: dovi_config.as_ref().map(|_| 4),
+      ..Default::default()
+    };
 
     let mut video = VideoTrackProperties {
       pixel_dimensions: Some(Dimensions2D {
@@ -334,17 +334,11 @@ fn av1_dovi_rpu_payload(body: &[u8]) -> Option<&[u8]> {
   if metadata_type != METADATA_TYPE_ITUT_T35 {
     return None;
   }
-  let mut pos = consumed;
-  let country_code = *body.get(pos)?;
-  pos += 1;
-  if country_code == 0xff {
-    pos += 1;
-  }
-  let rest = body.get(pos..)?;
-  if rest.len() <= DOVI_T35_HEADER.len() || !rest.starts_with(&DOVI_T35_HEADER) {
-    return None;
-  }
-  rest.get(DOVI_T35_HEADER.len()..)
+  let (&country_code, rest) = body.get(consumed..)?.split_first()?;
+  // Country code 0xff is followed by a one-byte extension.
+  let data = if country_code == 0xff { rest.get(1..)? } else { rest };
+  let payload = data.strip_prefix(&DOVI_T35_HEADER)?;
+  (!payload.is_empty()).then_some(payload)
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -360,34 +354,27 @@ struct DoviRpuHeader {
 }
 
 fn parse_av1_t35_dovi_rpu_header(payload: &[u8]) -> Option<DoviRpuHeader> {
-  if payload.len() < 3 {
+  let &[first, second, third, ..] = payload else {
     return None;
-  }
-  let mut buffer = payload.to_vec();
-  let rpu_size = if buffer[1] & 0x10 != 0 {
-    if buffer.get(2)? & 0x08 != 0 {
-      return None;
-    }
-    let size = 0x100usize | (((buffer[1] & 0x0f) as usize) << 4) | (((buffer[2] >> 4) & 0x0f) as usize);
-    if size + 2 >= buffer.len() {
-      return None;
-    }
-    for i in 0..size {
-      buffer[i + 1] = ((buffer[i + 2] & 0x07) << 5) | ((buffer[i + 3] >> 3) & 0x1f);
-    }
-    size
-  } else {
-    let size = (((buffer[0] & 0x1f) as usize) << 3) | (((buffer[1] >> 5) & 0x07) as usize);
-    if size + 1 >= buffer.len() {
-      return None;
-    }
-    for i in 0..size {
-      buffer[i + 1] = ((buffer[i + 1] & 0x0f) << 4) | ((buffer[i + 2] >> 4) & 0x0f);
-    }
-    size
   };
-  buffer[0] = 0x19;
-  parse_dovi_rpu_header(&buffer[..rpu_size + 1])
+  // The short and extended encodings start the RPU at bit 12 and bit 21.
+  let (size, packed, shift) = if second & 0x10 != 0 {
+    if third & 0x08 != 0 {
+      return None;
+    }
+    (0x100 | usize::from(second.funnel_shl(third, 4)), &payload[2..], 5)
+  } else {
+    (usize::from(first.funnel_shl(second, 3)), &payload[1..], 4)
+  };
+  let packed = packed.get(..=size)?;
+  // The 9-bit size fits at most 511 bytes after the NAL prefix.
+  let mut buffer = [0; 512];
+  let rpu = &mut buffer[..=size];
+  rpu[0] = 0x19;
+  for (byte, &[high, low]) in rpu[1..].iter_mut().zip(packed.array_windows()) {
+    *byte = high.funnel_shl(low, shift);
+  }
+  parse_dovi_rpu_header(rpu)
 }
 
 fn parse_dovi_rpu_header(bytes: &[u8]) -> Option<DoviRpuHeader> {
@@ -778,6 +765,34 @@ mod tests {
     // header starting with 0x19 and rpu_type 0, enough for mkvtoolnix to infer
     // DV profile 8 and derive the base-layer compatibility id from AV1 color.
     vec![0x00, 0x60, 0x00, 0x00, 0x00]
+  }
+
+  #[test]
+  fn av1_dovi_extended_country_code_requires_a_header_and_payload() {
+    let mut body = vec![METADATA_TYPE_ITUT_T35 as u8, 0xff];
+    assert!(av1_dovi_rpu_payload(&body).is_none());
+    body.push(0x01);
+    body.extend_from_slice(&DOVI_T35_HEADER);
+    assert!(av1_dovi_rpu_payload(&body).is_none());
+    let payload = valid_av1_dovi_rpu_payload();
+    body.extend_from_slice(&payload);
+    assert_eq!(av1_dovi_rpu_payload(&body), Some(payload.as_slice()));
+  }
+
+  #[test]
+  fn av1_dovi_unpacks_short_and_maximum_length_rpus() {
+    // Both encodings start with the same unaligned bytes AD 55 80.
+    let short = [0x00, 0x6a, 0xd5, 0x58, 0x00];
+    let mut extended = [0; 511 + 3];
+    extended[..6].copy_from_slice(&[0x00, 0x1f, 0xf5, 0x6a, 0xac, 0x00]);
+    for payload in [short.as_slice(), extended.as_slice()] {
+      let header = parse_av1_t35_dovi_rpu_header(payload).unwrap();
+      assert_eq!(header.rpu_type, 0x2b);
+      assert_eq!(header.rpu_format, 0x2ab);
+      assert!(parse_av1_t35_dovi_rpu_header(&payload[..payload.len() - 1]).is_none());
+    }
+    extended[2] |= 0x08;
+    assert!(parse_av1_t35_dovi_rpu_header(&extended).is_none());
   }
 
   fn build_ivf_with_first_frame(frame: &[u8]) -> Vec<u8> {

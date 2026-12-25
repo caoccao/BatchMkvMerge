@@ -32,38 +32,17 @@ use super::encoding;
 const PROBE_LINES: usize = 20;
 const PROBE_LINE_CHARS: usize = 50;
 
+fn strip_frame_number(bytes: &[u8]) -> Option<&[u8]> {
+  let (digits, rest) = bytes.strip_prefix(b"{")?.split_once(|&byte| byte == b'}')?;
+  (!digits.is_empty() && digits.iter().all(u8::is_ascii_digit)).then_some(rest)
+}
+
 pub fn looks_like_microdvd_line(line: &str) -> bool {
-  let bytes = line.as_bytes();
-  if bytes.first().copied() != Some(b'{') {
-    return false;
-  }
-  let close_a = match bytes.iter().position(|&b| b == b'}') {
-    Some(i) => i,
-    None => return false,
-  };
-  if close_a < 2 {
-    return false;
-  }
-  if !bytes[1..close_a].iter().all(|b| b.is_ascii_digit()) {
-    return false;
-  }
-  let rest = &bytes[close_a + 1..];
-  if rest.first().copied() != Some(b'{') {
-    return false;
-  }
-  let close_b = match rest.iter().position(|&b| b == b'}') {
-    Some(i) => i,
-    None => return false,
-  };
-  if close_b < 2 {
-    return false;
-  }
-  if !rest[1..close_b].iter().all(|b| b.is_ascii_digit()) {
-    return false;
-  }
   // mkvtoolnix's `r_microdvd.cpp` regex (`^\{\d+?\}\{\d+?\}.+$`) requires
   // at least one character of content after the second `}`.
-  !rest[close_b + 1..].is_empty()
+  strip_frame_number(line.as_bytes())
+    .and_then(strip_frame_number)
+    .is_some_and(|text| !text.is_empty())
 }
 
 /// Port of `microdvd_reader_c::probe_file` (`../mkvtoolnix/src/input/r_microdvd.cpp:25-46`).
@@ -73,25 +52,17 @@ pub fn looks_like_microdvd_line(line: &str) -> bool {
 /// text that merely contains a `{n}{m}...` line further down is therefore not
 /// claimed (PARSER-237) — previously native scanned every line in the buffer.
 pub fn has_microdvd_line(text: &str) -> bool {
-  let mut empty_lines = 0u32;
-  for line in text.lines() {
-    if empty_lines >= 20 {
-      return false;
-    }
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-      empty_lines += 1;
-      continue;
-    }
-    return looks_like_microdvd_line(trimmed);
-  }
-  false
+  text
+    .lines()
+    .take(PROBE_LINES)
+    .map(str::trim)
+    .find(|line| !line.is_empty())
+    .is_some_and(looks_like_microdvd_line)
 }
 
 fn probe_microdvd_bounded(src: &mut FileSource) -> Result<bool, ParseError> {
   let encoding = encoding::ProbeTextEncoding::detect_from_source(src)?;
-  let mut empty_lines = 0usize;
-  while empty_lines < PROBE_LINES {
+  for _ in 0..PROBE_LINES {
     let Some(line) = encoding::read_bounded_text_line(src, encoding, PROBE_LINE_CHARS)? else {
       return Ok(false);
     };
@@ -99,7 +70,6 @@ fn probe_microdvd_bounded(src: &mut FileSource) -> Result<bool, ParseError> {
     if !trimmed.is_empty() {
       return Ok(looks_like_microdvd_line(trimmed));
     }
-    empty_lines += 1;
   }
   Ok(false)
 }
@@ -151,6 +121,7 @@ mod tests {
   fn looks_like_microdvd_line_accepts_canonical_form() {
     assert!(looks_like_microdvd_line("{1}{125}Hello"));
     assert!(looks_like_microdvd_line("{42}{99}Some text|line two"));
+    assert!(looks_like_microdvd_line("{0}{42}字幕"));
   }
 
   #[test]
@@ -159,6 +130,10 @@ mod tests {
     assert!(!looks_like_microdvd_line("{1}Hello"));
     assert!(!looks_like_microdvd_line("{a}{b}text"));
     assert!(!looks_like_microdvd_line("{}{}text"));
+    assert!(!looks_like_microdvd_line("{1}{}text"));
+    assert!(!looks_like_microdvd_line("{1}{2a}text"));
+    assert!(!looks_like_microdvd_line("{1}{2"));
+    assert!(!looks_like_microdvd_line("{1}{２}text"));
   }
 
   #[test]

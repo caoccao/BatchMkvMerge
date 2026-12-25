@@ -252,7 +252,7 @@ fn resume_replaces_the_partial_file_of_the_stopped_run(cx: &mut TestAppContext) 
   );
   cx.update(|cx| resume_merge(stores, a, cx));
   runs.run_until(cx, a, QueueItemStatus::Completed);
-  assert_eq!(runs.launched(), [partial.clone(), partial.clone()]);
+  assert_eq!(runs.launched(), [partial.as_str(); 2]);
   assert_eq!(std::fs::read(&partial).unwrap(), b"merged");
   assert_eq!(std::fs::read(join("a.mkv")).unwrap(), b"another program's file");
 }
@@ -287,7 +287,7 @@ fn a_fresh_merge_does_not_resume_onto_an_earlier_jobs_partial_file(cx: &mut Test
     error,
     Some(bmm_core::merge::MergeError::Other(output_exists_message(&set)))
   );
-  assert_eq!(runs.launched(), [set.clone()], "started only for the first job");
+  assert_eq!(runs.launched(), [set.as_str()], "started only for the first job");
   assert_eq!(std::fs::read(&set).unwrap(), b"partial");
 }
 
@@ -318,7 +318,7 @@ fn resume_does_not_replace_a_file_its_run_did_not_write(cx: &mut TestAppContext)
     error,
     Some(bmm_core::merge::MergeError::Other(output_exists_message(&set)))
   );
-  assert_eq!(runs.launched(), [set.clone()], "started only for the first merge");
+  assert_eq!(runs.launched(), [set.as_str()], "started only for the first merge");
   assert_eq!(std::fs::read(&set).unwrap(), b"merged");
 }
 

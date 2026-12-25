@@ -44,14 +44,11 @@ pub fn sniff(packet: &[u8]) -> Option<BitstreamMetadata> {
     return None;
   }
   let mut metadata = BitstreamMetadata::subtitle("S_KATE", "Kate");
-  if packet.len() >= 60 {
-    let lang_bytes = &packet[32..48];
-    if let Some(end) = lang_bytes.iter().position(|b| *b == 0) {
-      let trimmed = &lang_bytes[..end];
-      if !trimmed.is_empty() {
-        metadata.language = Some(String::from_utf8_lossy(trimmed).into_owned());
-      }
-    }
+  if packet.len() >= 60
+    && let Some((language, _)) = packet[32..48].split_once(|&byte| byte == 0)
+    && !language.is_empty()
+  {
+    metadata.language = Some(String::from_utf8_lossy(language).into_owned());
   }
   Some(metadata)
 }
@@ -87,6 +84,13 @@ mod tests {
     let m = sniff(&pkt).unwrap();
     assert_eq!(m.codec_id, "S_KATE");
     assert!(m.language.is_none());
+  }
+
+  #[test]
+  fn language_must_terminate_inside_its_field() {
+    let mut pkt = build_identification_packet("fr-FR");
+    pkt[32..48].fill(b'x');
+    assert!(sniff(&pkt).unwrap().language.is_none());
   }
 
   #[test]

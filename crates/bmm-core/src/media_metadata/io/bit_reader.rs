@@ -71,12 +71,12 @@ impl<'a> BitReader<'a> {
   pub fn skip_bits(&mut self, n: u64) -> Result<(), ParseError> {
     let new = self.bit_pos.checked_add(n).ok_or(ParseError::UnexpectedEof {
       offset: self.bit_pos / 8,
-      wanted: n.saturating_add(7) / 8,
+      wanted: n.div_ceil(8),
     })?;
     if new > self.total_bits() {
       return Err(ParseError::UnexpectedEof {
         offset: self.bit_pos / 8,
-        wanted: (new - self.total_bits() + 7) / 8,
+        wanted: (new - self.total_bits()).div_ceil(8),
       });
     }
     self.bit_pos = new;
@@ -97,10 +97,10 @@ impl<'a> BitReader<'a> {
     if n == 0 {
       return Ok(0);
     }
-    if (self.bit_pos + n as u64) > self.total_bits() {
+    if u64::from(n) > self.remaining_bits() {
       return Err(ParseError::UnexpectedEof {
         offset: self.bit_pos / 8,
-        wanted: ((n as u64 + 7) / 8).max(1),
+        wanted: u64::from(n).div_ceil(8),
       });
     }
 
@@ -161,9 +161,13 @@ impl<'a> BitReader<'a> {
     let mut zeros = 0u32;
     while !self.eos() {
       if self.read_bit()? {
-        let extra = self.read_bits(zeros)? as u32;
-        let val = ((1u32 << zeros).wrapping_sub(1)).wrapping_add(extra);
-        return Ok(val);
+        // A 32-zero prefix can still encode u32::MAX when the suffix is zero.
+        let value = (1u64 << zeros) - 1 + self.read_bits(zeros)?;
+        return u32::try_from(value).map_err(|_| ParseError::Malformed {
+          format: "bit_reader",
+          offset: self.position_bytes(),
+          reason: "ue(v) exceeds u32".to_string(),
+        });
       }
       zeros += 1;
       if zeros > 32 {
@@ -190,7 +194,11 @@ impl<'a> BitReader<'a> {
     } else {
       ((k as i64) + 1) / 2
     };
-    Ok(signed as i32)
+    i32::try_from(signed).map_err(|_| ParseError::Malformed {
+      format: "bit_reader",
+      offset: self.position_bytes(),
+      reason: "se(v) exceeds i32".to_string(),
+    })
   }
 
   // ---- Emulation-prevention removal -----------------------------------
@@ -264,6 +272,16 @@ mod tests {
   }
 
   #[test]
+  fn extreme_bit_offsets_report_eof_without_wrapping() {
+    let mut br = BitReader::new(&[]);
+    let err = br.skip_bits(u64::MAX).unwrap_err();
+    assert!(matches!(err, ParseError::UnexpectedEof { wanted, .. } if wanted == 1 << 61));
+    br.set_bit_position(u64::MAX);
+    assert!(matches!(br.read_bit(), Err(ParseError::UnexpectedEof { .. })));
+    assert_eq!(br.position_bits(), u64::MAX);
+  }
+
+  #[test]
   fn skip_bits_advances_then_eof_when_overrun() {
     let bytes = [0xFF, 0xFF];
     let mut br = BitReader::new(&bytes);
@@ -313,6 +331,22 @@ mod tests {
     assert_eq!(br.read_se().unwrap(), -1);
     assert_eq!(br.read_se().unwrap(), 2);
     assert_eq!(br.read_se().unwrap(), -2);
+  }
+
+  #[test]
+  fn exp_golomb_checks_the_32_bit_boundary() {
+    // 32 leading zeros, a stop bit, then a 32-bit suffix.
+    let mut bytes = [0, 0, 0, 0, 0x80, 0, 0, 0, 0];
+    assert_eq!(BitReader::new(&bytes).read_ue().unwrap(), u32::MAX);
+    assert!(matches!(
+      BitReader::new(&bytes).read_se(),
+      Err(ParseError::Malformed { .. })
+    ));
+    bytes[8] = 0x80;
+    assert!(matches!(
+      BitReader::new(&bytes).read_ue(),
+      Err(ParseError::Malformed { .. })
+    ));
   }
 
   #[test]

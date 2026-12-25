@@ -298,7 +298,7 @@ struct TaskState {
 #[derive(Default)]
 struct DriveState {
   merging: Option<String>,
-  queued: Vec<String>,
+  queued: VecDeque<String>,
 }
 
 #[derive(Default)]
@@ -356,7 +356,7 @@ impl MergeQueue {
         }
         should_start = true;
       } else {
-        drive.queued.push(file.clone());
+        drive.queued.push_back(file.clone());
         should_start = false;
       }
     }
@@ -541,8 +541,9 @@ impl MergeQueue {
       if drive.merging.as_deref() == Some(file) {
         drive.merging = None;
       }
-      if drive.merging.is_none() && !drive.queued.is_empty() {
-        let next = drive.queued.remove(0);
+      if drive.merging.is_none()
+        && let Some(next) = drive.queued.pop_front()
+      {
         drive.merging = Some(next.clone());
         if let Some(t) = st.tasks.get_mut(&next) {
           t.status = TaskStatus::Merging;
