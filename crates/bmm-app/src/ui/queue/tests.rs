@@ -26,6 +26,7 @@ use gpui_kit::*;
 use super::*;
 use crate::domain::status::QueueItemStatus;
 use crate::state::TabType;
+use crate::state::ui::CompletionNotice;
 use crate::ui::tests::{Shell, finished, movies, started};
 
 const A: &str = "/media/a.mkv";
@@ -114,9 +115,10 @@ fn system_notifications(cx: &mut TestAppContext) -> Vec<(String, String)> {
 }
 
 fn topmost(shell: &Shell, cx: &mut TestAppContext) -> (usize, Option<AnyWindowHandle>) {
-  shell
-    .view
-    .read_with(cx, |view, _| (view.topmost().opened(), view.topmost().handle()))
+  shell.view.read_with(cx, |view, cx| {
+    let topmost = view.topmost(cx);
+    (topmost.opened(), topmost.handle())
+  })
 }
 
 /// The texts of the topmost window, if it is open.
@@ -390,6 +392,30 @@ fn clear_completed_removes_only_finished_rows(cx: &mut TestAppContext) {
   assert!(!shown.iter().any(|text| text == A), "{shown:?}");
   assert!(shown.iter().any(|text| text == D), "{shown:?}");
   assert_eq!(control(&shell, cx, "toolbar", "toolbar-clear-completed"), Some(true));
+}
+
+#[gpui_kit::test]
+fn a_second_completion_updates_the_window_still_opening(cx: &mut TestAppContext) {
+  let shell = Shell::with_files(cx, movies(&[]));
+  shell.stores.ui.update(cx, |ui, cx| {
+    ui.toggle_topmost_notification(cx);
+    for file in [A, B] {
+      ui.show_completion(
+        CompletionNotice {
+          title: "Merge complete.".into(),
+          line: file.into(),
+          detail: "Completed in 00:00:00".into(),
+          failed: false,
+        },
+        cx,
+      );
+    }
+  });
+  cx.run_until_parked();
+  let (opened, handle) = topmost(&shell, cx);
+  assert_eq!(opened, 1);
+  assert_eq!(cx.read(|cx| cx.windows().len()), 2);
+  assert_eq!(topmost_texts(cx, handle.unwrap()).unwrap()[1], B);
 }
 
 /// With both notifications on, three queued merges send one OS notification

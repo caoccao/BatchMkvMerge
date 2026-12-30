@@ -101,26 +101,34 @@ pub fn run() {
     ui::actions::bind_keys(cx);
     ui::actions::install(&stores, cx);
     platform::menus::install(cx);
-    let Some(handle) = platform::window::open_main(&stores, cx) else {
-      cx.quit();
-      return;
-    };
-    platform::install_quit(handle, &stores, cx);
-    notifications::report_unreadable_config(&stores, cx);
-    platform::ingest_launch_args(&stores, cx);
-    actions::watch_better_media_info(&stores, cx);
-    updates::start(&stores, updates::UpdateSource::github(), cx);
-    // Bring the app to the front also when started from a terminal; GPUI
-    // delivers focus events only to the active window.
-    cx.activate(true);
-    // The app ends with its main window; an open topmost notification does
-    // not keep it running.
-    let main = handle.window_id();
-    cx.on_window_closed(move |cx, closed| {
-      if closed == main || cx.windows().is_empty() {
-        cx.quit();
+    let opening = platform::window::open_main(&stores, cx);
+    cx.spawn(async move |cx| match opening.await {
+      Ok((handle, _)) => cx.update(|cx| main_window_opened(handle, &stores, cx)),
+      Err(error) => {
+        log::error!("Failed to open the main window: {error}");
+        cx.update(|cx| cx.quit());
       }
     })
     .detach();
   });
+}
+
+fn main_window_opened(handle: AnyWindowHandle, stores: &state::Stores, cx: &mut App) {
+  platform::install_quit(handle, stores, cx);
+  notifications::report_unreadable_config(stores, cx);
+  platform::ingest_launch_args(stores, cx);
+  actions::watch_better_media_info(stores, cx);
+  updates::start(stores, updates::UpdateSource::github(), cx);
+  // Bring the app to the front also when started from a terminal; GPUI
+  // delivers focus events only to the active window.
+  cx.activate(true);
+  // The app ends with its main window; an open topmost notification does
+  // not keep it running.
+  let main = handle.window_id();
+  cx.on_window_closed(move |cx, closed| {
+    if closed == main || cx.windows().is_empty() {
+      cx.quit();
+    }
+  })
+  .detach();
 }

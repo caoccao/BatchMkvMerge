@@ -57,7 +57,7 @@ pub struct AppView {
   /// The taskbar, Dock or launcher progress of the window, and its value.
   taskbar: ProgressFn,
   progress: Option<u8>,
-  topmost: TopmostWindow,
+  topmost: Entity<TopmostWindow>,
   save_geometry: Option<Task<()>>,
   _subscriptions: Vec<Subscription>,
 }
@@ -136,7 +136,7 @@ impl AppView {
       main: cx.new(|cx| MainContent::new(stores.clone(), cx)),
       taskbar: stores.taskbar.attach(window),
       progress: None,
-      topmost: TopmostWindow::default(),
+      topmost: cx.new(|_| TopmostWindow::default()),
       stores,
       language,
       theme,
@@ -147,8 +147,8 @@ impl AppView {
   }
 
   /// The topmost completion window.
-  pub fn topmost(&self) -> &TopmostWindow {
-    &self.topmost
+  pub fn topmost<'a>(&self, cx: &'a App) -> &'a TopmostWindow {
+    self.topmost.read(cx)
   }
 
   /// Shows the queue's progress on the taskbar if it changed.
@@ -176,7 +176,9 @@ impl AppView {
     }
     if completion.topmost {
       let quit = completion.quit.then(|| self.stores.ui.downgrade());
-      self.topmost.show(notice.clone(), quit, window, cx);
+      self
+        .topmost
+        .update(cx, |topmost, cx| topmost.show(notice.clone(), quit, window, cx));
     } else if completion.quit {
       self.quit_after_completion(window, cx);
     }

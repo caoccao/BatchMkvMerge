@@ -169,6 +169,7 @@ impl Render for TopmostNotification {
 pub struct TopmostWindow {
   window: Option<AnyWindowHandle>,
   view: Option<Entity<TopmostNotification>>,
+  opening: Option<Task<()>>,
   /// Windows opened so far; a reused window does not count.
   opened: usize,
 }
@@ -185,18 +186,30 @@ impl TopmostWindow {
 
   /// Shows `notice`: in the open window, brought to the front, or in a new
   /// one centred on the display of `main`.
-  pub fn show(&mut self, notice: CompletionNotice, quit: Option<WeakEntity<UiState>>, main: &Window, cx: &mut App) {
-    if let (Some(handle), Some(view)) = (self.window, self.view.clone()) {
-      let reused = handle.update(cx, |_, window, cx| {
+  pub fn show(
+    &mut self,
+    notice: CompletionNotice,
+    quit: Option<WeakEntity<UiState>>,
+    main: &Window,
+    cx: &mut Context<Self>,
+  ) {
+    if let Some(view) = &self.view {
+      // A second batch can finish before the first window has opened.
+      let reusable = self.opening.is_some()
+        || self.window.is_some_and(|handle| {
+          handle
+            .update(cx, |_, window, cx| {
+              window.activate_window();
+              view.read(cx).focus.clone().focus(window, cx);
+            })
+            .is_ok()
+        });
+      if reusable {
         view.update(cx, |view, cx| {
-          view.notice = notice.clone();
-          view.quit = quit.clone();
+          view.notice = notice;
+          view.quit = quit;
           cx.notify();
         });
-        window.activate_window();
-        view.read(cx).focus.clone().focus(window, cx);
-      });
-      if reused.is_ok() {
         return;
       }
     }
@@ -205,7 +218,7 @@ impl TopmostWindow {
       .as_ref()
       .map(|display| display.visible_bounds().center())
       .unwrap_or_else(|| main.bounds().center());
-    let options = |kind| WindowOptions {
+    let options = move |kind| WindowOptions {
       window_bounds: Some(WindowBounds::Windowed(Bounds::centered_at(
         center,
         size(px(SIZE.0), px(SIZE.1)),
@@ -221,26 +234,38 @@ impl TopmostWindow {
       app_id: Some(crate::DESKTOP_ID.into()),
       ..Default::default()
     };
-    let build = |notice: CompletionNotice, quit: Option<WeakEntity<UiState>>| {
-      move |window: &mut Window, cx: &mut App| {
-        let view = cx.new(|cx| TopmostNotification::new(notice, quit, cx));
+    let view = cx.new(|cx| TopmostNotification::new(notice, quit, cx));
+    self.window = None;
+    self.view = Some(view.clone());
+    let open = move |kind, cx: &mut App| {
+      let view = view.clone();
+      gpui_kit::open_window(options(kind), cx, move |window, cx| {
         view.read(cx).focus.clone().focus(window, cx);
         view
-      }
+      })
     };
-    let mut opened = gpui_kit::open_window(options(window_kind(cx)), cx, build(notice.clone(), quit.clone()));
-    if opened.is_err() && window_kind(cx) != WindowKind::PopUp {
-      // A Wayland compositor without layer-shell.
-      opened = gpui_kit::open_window(options(WindowKind::PopUp), cx, build(notice, quit));
-    }
-    match opened {
-      Ok((handle, view)) => {
-        self.window = Some(handle);
-        self.view = Some(view);
-        self.opened += 1;
+    let kind = window_kind(cx);
+    let opening = open(kind.clone(), cx);
+    self.opening = Some(cx.spawn(async move |this, cx| {
+      let mut opened = opening.await;
+      if opened.is_err() && kind != WindowKind::PopUp {
+        // A Wayland compositor without layer-shell.
+        opened = cx.update(|cx| open(WindowKind::PopUp, cx)).await;
       }
-      Err(error) => log::error!("Failed to open the topmost notification: {error}"),
-    }
+      let _ = this.update(cx, |this, _| {
+        this.opening = None;
+        match opened {
+          Ok((handle, _)) => {
+            this.window = Some(handle);
+            this.opened += 1;
+          }
+          Err(error) => {
+            this.view = None;
+            log::error!("Failed to open the topmost notification: {error}");
+          }
+        }
+      });
+    }));
   }
 }
 

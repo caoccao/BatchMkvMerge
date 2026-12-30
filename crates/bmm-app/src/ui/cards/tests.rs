@@ -192,7 +192,6 @@ fn the_file_list_spaces_cards_evenly_and_overlays_the_scrollbar(cx: &mut TestApp
   shell.window(cx, |window, cx| {
     let width = gpui_kit::component::scroll::Scrollbar::width();
     let scale = window.scale_factor();
-    let clip = viewport.scale(scale);
     let track = Bounds::new(
       point(viewport.right() - width, viewport.top()),
       size(width, viewport.size.height),
@@ -200,9 +199,9 @@ fn the_file_list_spaces_cards_evenly_and_overlays_the_scrollbar(cx: &mut TestApp
     .scale(scale);
     let thumb_is_painted = |window: &Window| {
       window.painted_quads().iter().any(|quad| {
-        quad.content_mask.bounds == clip
-          && quad.bounds.left() >= track.left()
-          && quad.bounds.right() <= track.right()
+        // GPUI paints a rounded thumb as separately masked strips and a centre.
+        quad.bounds.is_contained_within(&track)
+          && quad.content_mask.bounds.contains(&quad.bounds.center())
           && quad.bounds.size.width < track.size.width
           && quad.bounds.size.height > quad.bounds.size.width
           && quad.background.as_solid().is_some_and(|color| color.a > 0.0)
