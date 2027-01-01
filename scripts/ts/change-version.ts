@@ -15,88 +15,78 @@
  * limitations under the License.
  */
 
-import * as fs from "https://deno.land/std@0.224.0/fs/mod.ts";
-import * as path from "https://deno.land/std@0.224.0/path/mod.ts";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 class ChangeVersion {
-  private productionVersion: string;
-  private rootDirPath: string;
-  private snapshotVersion: string;
+  private readonly productionVersion: string;
+  private readonly rootDirPath: string;
+  private readonly snapshotVersion: string;
 
   constructor(productionVersion: string, snapshotVersion: string) {
     this.productionVersion = productionVersion;
+    this.rootDirPath = resolve(import.meta.dirname, "../..");
     this.snapshotVersion = snapshotVersion;
-    this.rootDirPath = path.join(
-      path.dirname(path.fromFileUrl(import.meta.url)),
-      "../../"
-    );
   }
 
-  private _change(
-    filePath: string,
-    patterns: Array<RegExp>,
-    isSnapshot = true
-  ) {
-    const sourceFilePath = path.join(this.rootDirPath, filePath);
-    if (fs.existsSync(sourceFilePath)) {
-      console.info(`Processing ${sourceFilePath}.`);
-    } else {
-      console.error(`%c${sourceFilePath} is not found.`, "color: red");
+  private _change(filePath: string, patterns: RegExp[], isSnapshot = true) {
+    const sourceFilePath = join(this.rootDirPath, filePath);
+    if (!existsSync(sourceFilePath)) {
+      console.error(`${sourceFilePath} is not found.`);
       return;
     }
-    const newVersion = isSnapshot
-      ? this.snapshotVersion
-      : this.productionVersion;
+    console.info(`Processing ${sourceFilePath}.`);
+
+    const newVersion = isSnapshot ? this.snapshotVersion : this.productionVersion;
+    const currentContent = readFileSync(sourceFilePath, "utf8");
     const positionGroups: Array<{ start: number; end: number }> = [];
-    const currentContent = Deno.readTextFileSync(sourceFilePath);
-    patterns.map((pattern) => {
-      [...currentContent.matchAll(pattern)].map((match) => {
+
+    // Collect all positions before editing so version length changes cannot shift later matches.
+    for (const pattern of patterns) {
+      for (const match of currentContent.matchAll(pattern)) {
         const matchedString = match[0];
-        const currentVersion = match.groups!["version"];
-        if (newVersion === currentVersion) {
-          console.warn(`%c  Ignored ${matchedString}`, "color: yellow");
-        } else {
-          console.info(`  ${matchedString} => ${newVersion}`);
-          const start = match.index + matchedString.indexOf(currentVersion);
-          const end = start + currentVersion.length;
-          positionGroups.push({ start: start, end: end });
+        const currentVersion = match.groups?.version;
+        if (!currentVersion) {
+          continue;
         }
-      });
-    });
-    if (positionGroups.length > 0) {
-      let newContent = "";
-      let lastEnd = 0;
-      positionGroups.sort((pg1, pg2) => pg1.start - pg2.start);
-      positionGroups.map((positionGroup) => {
-        if (positionGroup.start > lastEnd) {
-          newContent += currentContent.substring(lastEnd, positionGroup.start);
+        if (currentVersion === newVersion) {
+          console.warn(`  Ignored ${matchedString}`);
+          continue;
         }
-        newContent += newVersion;
-        lastEnd = positionGroup.end;
-      });
-      if (lastEnd < currentContent.length) {
-        newContent += currentContent.substring(lastEnd, currentContent.length);
-      }
-      if (newContent !== currentContent) {
-        Deno.writeTextFileSync(sourceFilePath, newContent);
+
+        console.info(`  ${matchedString} => ${newVersion}`);
+        const start = match.index + matchedString.indexOf(currentVersion);
+        positionGroups.push({ start, end: start + currentVersion.length });
       }
     }
+
+    if (positionGroups.length === 0) {
+      return;
+    }
+
+    positionGroups.sort((a, b) => a.start - b.start);
+    let newContent = "";
+    let lastEnd = 0;
+    for (const { start, end } of positionGroups) {
+      newContent += currentContent.slice(lastEnd, start) + newVersion;
+      lastEnd = end;
+    }
+    newContent += currentContent.slice(lastEnd);
+    writeFileSync(sourceFilePath, newContent);
   }
 
   /**
    * Warns when the release notes have no section for the new version yet.
    */
   private _checkReleaseNotes(isSnapshot = true) {
-    const filePath = path.join(this.rootDirPath, "docs/release_notes.md");
+    const filePath = join(this.rootDirPath, "docs/release_notes.md");
     const version = isSnapshot ? this.snapshotVersion : this.productionVersion;
     const heading = new RegExp(`^## ${version.replaceAll(".", "\\.")}\\s*$`, "m");
-    if (heading.test(Deno.readTextFileSync(filePath))) {
+    if (heading.test(readFileSync(filePath, "utf8"))) {
       console.info(`docs/release_notes.md has a section for ${version}.`);
     } else {
-      console.warn(
-        `%cdocs/release_notes.md has no "## ${version}" section yet.`,
-        "color: yellow"
-      );
+      console.warn(`docs/release_notes.md has no "## ${version}" section yet.`);
     }
   }
 
@@ -105,15 +95,15 @@ class ChangeVersion {
    */
   private _updateCargoLock() {
     console.info("Running cargo update -w.");
-    const { code, stderr } = new Deno.Command("cargo", {
-      args: ["update", "-w"],
+    const { status, stderr, error } = spawnSync("cargo", ["update", "-w"], {
       cwd: this.rootDirPath,
-    }).outputSync();
-    if (code !== 0) {
-      console.error(
-        `%ccargo update -w failed: ${new TextDecoder().decode(stderr)}`,
-        "color: red"
-      );
+      encoding: "utf8",
+    });
+    if (error) {
+      throw error;
+    }
+    if (status !== 0) {
+      console.error(`cargo update -w failed: ${stderr}`);
     }
   }
 
@@ -127,18 +117,16 @@ class ChangeVersion {
     this._change(".github/workflows/windows_build.yml", [
       /^\s*BATCH_MKV_MERGE_VERSION:\s*(?<version>\d+\.\d+\.\d+)/gim,
     ]);
-    this._change("crates/bmm-app/Cargo.toml", [
-      /^version\s*=\s*"(?<version>\d+\.\d+\.\d+)"/gim,
-    ]);
-    this._change("crates/bmm-core/Cargo.toml", [
-      /^version\s*=\s*"(?<version>\d+\.\d+\.\d+)"/gim,
-    ]);
+
+    this._change("crates/bmm-app/Cargo.toml", [/^version\s*=\s*"(?<version>\d+\.\d+\.\d+)"/gim]);
+    this._change("crates/bmm-core/Cargo.toml", [/^version\s*=\s*"(?<version>\d+\.\d+\.\d+)"/gim]);
     this._change("crates/bmm-platform/Cargo.toml", [
       /^version\s*=\s*"(?<version>\d+\.\d+\.\d+)"/gim,
     ]);
     this._change("crates/bmm-app/packaging/macos/Info.plist", [
       /<key>CFBundleVersion<\/key>\s*<string>(?<version>\d+\.\d+\.\d+)<\/string>/gim,
     ]);
+
     this._updateCargoLock();
     this._checkReleaseNotes();
   }

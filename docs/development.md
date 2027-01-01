@@ -36,7 +36,7 @@
 - [cargo-packager](https://crates.io/crates/cargo-packager) 0.11.8 on Windows and macOS. On Linux, use the revision below for the [AppRun permissions fix](https://github.com/crabnebula-dev/cargo-packager/pull/509).
 - [cargo-generate-rpm](https://crates.io/crates/cargo-generate-rpm) 0.21.1 for RPMs.
 - [cargo-llvm-cov](https://crates.io/crates/cargo-llvm-cov) — coverage gate
-- [Deno](https://deno.com/) — scripts under `scripts/ts/` (e.g. `change-version.ts`)
+- [Node.js](https://nodejs.org/) 26 (26.8 or newer) and [pnpm](https://pnpm.io/) 11 — maintenance scripts under `scripts/ts/`
 
 Install the Linux packaging tools with the same pins as CI.
 
@@ -54,7 +54,7 @@ cargo install --locked --version 0.21.1 cargo-generate-rpm
 - `crates/bmm-core/src/media_metadata/`: native parser implementation
 - `crates/bmm-core/tests/`: parser fixture integration tests, and `merge_args_golden.rs` with its cases in `tests/golden/` (`*.json` plus the synthetic inputs in `fixtures.rs`)
 - `docs/parsers/`: parser coverage and behavior notes per format
-- `scripts/ts/`: maintenance scripts (including multi-file version bumping)
+- `scripts/ts/`: version bumps and GitHub Actions artifact downloads
 
 ## Commands
 
@@ -84,14 +84,22 @@ In the output path dialog and the Integration tool paths, Ctrl+Left/Right (Optio
 
 To try the app by hand on macOS or Linux without touching your settings, start it with a scratch home, because the config directory follows `$HOME` (on Linux only while `XDG_CONFIG_HOME` is unset): `HOME=/tmp/bmm-home cargo run --release -p BatchMkvMerge`.
 
+### Version bumps
+
 To bump the version across the three `crates/*/Cargo.toml`, the three workflow files and the macOS `CFBundleVersion` (`crates/bmm-app/packaging/macos/Info.plist`), edit both arguments at the bottom of `scripts/ts/change-version.ts` and run:
 
 ```bash
 cd scripts/ts
-deno task change-version
+pnpm run change-version
 ```
 
 The script then runs `cargo update -w`, so `Cargo.lock` records the new workspace versions, and warns when `docs/release_notes.md` has no section for the new version yet.
+
+### Downloading CI artifacts
+
+From `scripts/ts/`, run `pnpm run download-artifacts --dry-run` to list the artifacts for the current commit, or `pnpm run download-artifacts -o <folder>` to extract them into one folder (default: the current directory). This requires Git and an authenticated GitHub CLI (`gh auth login`). The script checks the latest run of each workflow before downloading anything, stops if any run is unfinished or unsuccessful, and skips expired artifacts.
+
+Both scripts run directly with Node.js without installing dependencies (`node change-version.ts` or `node download-artifacts.ts --help`). The downloader uses the built-in ZIP API introduced in Node.js 26.8. To work on the scripts, run `pnpm install --frozen-lockfile` in the standalone `scripts/ts/` project, then `pnpm run check` for Biome and TypeScript checks or `pnpm run format` to format them.
 
 ## Configuration storage
 
@@ -139,7 +147,7 @@ Run it before tagging a release, on each OS, with the `dist` installers that CI 
 Before:
 
 - [ ] The three workflows are green on the release commit and upload seven artifacts whose names carry the new version.
-- [ ] The version is bumped with `deno task change-version`, and `docs/release_notes.md` has its `## <version>` section.
+- [ ] The version is bumped with `pnpm run change-version` in `scripts/ts/`, and `docs/release_notes.md` has its `## <version>` section.
 - [ ] After a gpui-kit bump since the last release: the Linux dependencies are re-derived (see "Commands").
 
 Install, upgrade and uninstall:

@@ -32,13 +32,17 @@ cargo generate-rpm --profile dist -p crates/bmm-app    # .rpm on Linux (cargo-ge
 
 To try the app by hand without touching your own settings, start it with a scratch home: `HOME=/tmp/bmm-home cargo run --release -p BatchMkvMerge` (on macOS and Linux the config directory follows `$HOME`; on Linux only while `XDG_CONFIG_HOME` is unset).
 
-Version bumps are done with a Deno script — edit the two arguments at the bottom of `scripts/ts/change-version.ts` and run:
+Version bumps use Node.js 26 (26.8 or newer) and pnpm 11. Edit the two arguments at the bottom of `scripts/ts/change-version.ts` and run:
 
 ```bash
-cd scripts/ts && deno task change-version
+cd scripts/ts && pnpm run change-version
 ```
 
 That rewrites `crates/bmm-app/Cargo.toml`, `crates/bmm-core/Cargo.toml`, `crates/bmm-platform/Cargo.toml`, all three `.github/workflows/*.yml` files and the `CFBundleVersion` of `crates/bmm-app/packaging/macos/Info.plist`. It then runs `cargo update -w` (so `Cargo.lock` records the new workspace versions) and warns when `docs/release_notes.md` has no `## <version>` section yet. Before a release, run the manual checklist in `docs/development.md` ("Release checklist") on the `dist` installers from CI.
+
+From `scripts/ts`, `pnpm run download-artifacts --dry-run` lists GitHub Actions artifacts for HEAD and `pnpm run download-artifacts -o <folder>` extracts them. It requires Git and an authenticated `gh`, checks the latest run of each workflow before downloading and skips expired artifacts.
+
+`scripts/ts` is a standalone pnpm project. Both scripts run directly with Node.js without installing dependencies. For Biome and TypeScript checks, run `pnpm install --frozen-lockfile` and `pnpm run check` there; format with `pnpm run format`.
 
 Versions up to 0.1.0 were a different implementation; its source is in the git history (tag `0.1.0`). Every 1.0.0 installer upgrades a 0.1.0 install in place, and a config written by 0.1.0 loads unchanged.
 
