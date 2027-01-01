@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "BatchMkvMerge"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -830,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "bmm-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "encoding_rs",
@@ -848,7 +848,7 @@ dependencies = [
 
 [[package]]
 name = "bmm-platform"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "log",
  "objc2 0.6.4",
