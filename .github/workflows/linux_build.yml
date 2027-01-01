@@ -72,7 +72,7 @@ jobs:
     # Coverage gate: the UI-free bmm-core crate (parser, config, merge queue,
     # services, MKVToolNix, update check) is held to >= 90% line coverage.
     - name: Install cargo-llvm-cov
-      uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+      uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
       with:
         tool: cargo-llvm-cov
 
@@ -80,7 +80,7 @@ jobs:
       run: cargo llvm-cov --release -p bmm-core --locked --summary-only --fail-under-lines 90
 
     - name: Install cargo-generate-rpm
-      uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+      uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
       with:
         tool: cargo-generate-rpm@0.21.1
 
